@@ -513,6 +513,7 @@ jobs:
           COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}
           COORDINATOR_TEE_STATUS: ${{ steps.coordinator.outputs.coordinator_tee_status }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
+          PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -536,13 +537,13 @@ jobs:
           if [[ -n "$BRANCH" ]]; then
             PR_URL=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
           fi
-          if [[ -n "${{ steps.push-work.outputs.pushed_repos }}" ]]; then
-            PR_URL="${PR_URL:+$PR_URL }${{ steps.push-work.outputs.pushed_repos }}"
-          fi
           if [[ -n "$BRANCH" ]]; then
             RUN_SUMMARY="branch \`$BRANCH\`"
           else
             RUN_SUMMARY="no branch"
+          fi
+          if [[ -n "${PUSHED_REPOS:-}" ]]; then
+            RUN_SUMMARY="${RUN_SUMMARY}; pushed: ${PUSHED_REPOS//$'\n'/ }"
           fi
 
           # The runner owns the single progress comment: --mode finish replaces this run's
@@ -557,7 +558,8 @@ jobs:
             --failure-reason "$FATAL_REASON" \
             --pr-url "$PR_URL" \
             --mode finish \
-            --github-output "$GITHUB_OUTPUT"
+            --github-output "$GITHUB_OUTPUT" \
+            || printf 'warning: could not update the progress comment\n' >&2
 
           new_comment_needed="false"
           if [[ -n "${COMMENT_ID:-}" ]]; then
