@@ -96,7 +96,8 @@ def test_model_discovery_status_handling_executes_all_command_and_tee_combinatio
         "stop_token=stop\n"
         "available_models_file=/tmp/available-models.txt\n"
         "printf '%s\\n' fallback/model discovered/model > \"$available_models_file\"\n"
-        # agent-vshn-runner gates discovery against an allow-list file instead of a deny regex
+        # Divergence #1/#2 from setup A's file: this repo gates discovery on an allow-list file
+        # instead of a deny regex, so the deny_re line is replaced by allowed_models_file seeding
         "allowed_models_file=/tmp/allowed-models.txt\n"
         "printf '%s\\n' fallback/model discovered/model > \"$allowed_models_file\"\n"
     )
@@ -111,6 +112,36 @@ def test_model_discovery_status_handling_executes_all_command_and_tee_combinatio
         assert result.returncode == 0, result.stderr
         assert f"model={expected_model}" in result.stdout
         assert f"opencode={command_status} tee={tee_status}" in result.stdout
+
+
+def test_model_discovery_rejects_model_missing_from_the_allow_list():
+    # B-side addition, not in setup A's file (divergence #3): A rejects discovered models through a
+    # deny regex, this repo through an allow-list file, so this rejection branch only exists here.
+    content = OPENCODE_WORKFLOW.read_text()
+    search_start = content.index("discovery_output=")
+    start = content.index("            set +e", search_start)
+    end = content.index("          else\n            model_source='requested'", start)
+    fragment = content[start:end]
+    # discovered/model is available but not allowed, so the gate must fall back and keep the run alive
+    setup = (
+        "fallback_model=fallback/model\n"
+        "DISCOVERY_TIMEOUT=5\n"
+        "discovery_prompt=prompt\n"
+        "discovery_output=/tmp/discovery.out\n"
+        "available_models_file=/tmp/available-models.txt\n"
+        "printf '%s\\n' fallback/model discovered/model > \"$available_models_file\"\n"
+        "allowed_models_file=/tmp/allowed-models.txt\n"
+        "printf '%s\\n' fallback/model > \"$allowed_models_file\"\n"
+    )
+    result, _ = _run_fragment(
+        setup + fragment + "printf 'model=%s\\n' \"$model\"\n",
+        0,
+        0,
+        "CARRIERS: coordinator: discovered/model",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "model=fallback/model" in result.stdout
+    assert "model-discovery produced no allowed model (discovered/model)" in result.stdout
 
 
 def test_coordinator_status_handling_executes_all_command_and_tee_combinations():
