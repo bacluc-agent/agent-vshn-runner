@@ -327,7 +327,7 @@ jobs:
           PROMPT: ${{ inputs.prompt }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
 
-      - name: Post run-start comment
+      - name: Ensure progress comment
         if: steps.target-issue.outputs.issue_number != ''
         continue-on-error: true
         id: run-start-comment
@@ -338,11 +338,13 @@ jobs:
           MODEL: ${{ steps.select-model.outputs.model }}
         run: |
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          comment_url=$(gh issue comment "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" \
-            --body "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID — model: $MODEL")
-          comment_id=$(printf '%s' "$comment_url" | grep -oE '[0-9]+$')
-          echo "comment_id=${comment_id}" >> "$GITHUB_OUTPUT"
-          echo "comment_url=${comment_url}" >> "$GITHUB_OUTPUT"
+          python3 scripts/update_progress_comment.py \
+            --issue "$ISSUE_NUMBER" \
+            --repo "$ISSUE_REPOSITORY" \
+            --model "$MODEL" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --mode ensure \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Run coordinator
         id: coordinator
@@ -357,6 +359,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
+          PROMPT="${PROMPT}"$'\n\n'"$(cat scripts/progress-reporting.txt)"
 
           coordinator_session_title='coordinator-run'
           PROMPT=$(printf 'model: %s \n %s' "$MODEL" "$PROMPT")
@@ -506,31 +509,56 @@ jobs:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
+          MODEL: ${{ steps.select-model.outputs.model }}
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}
+          COORDINATOR_TEE_STATUS: ${{ steps.coordinator.outputs.coordinator_tee_status }}
+          FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          if [[ "${{ steps.coordinator.outcome }}" == "success" ]]; then
+          # Determine status
+          if [[ "${COORDINATOR_STATUS:-}" == "0" ]]; then
             STATUS="✅ completed"
-          elif [[ -n "${{ steps.fatal-guard.outputs.fatal-reason || '' }}" ]]; then
-            STATUS="❌ fatal error: ${{ steps.fatal-guard.outputs.fatal-reason }}"
+            if [[ "${COORDINATOR_TEE_STATUS:-0}" != "0" ]]; then
+              STATUS="✅ completed (tee log capture failed: exit ${COORDINATOR_TEE_STATUS})"
+            fi
+          elif [[ "${COORDINATOR_STATUS:-}" == "124" ]]; then
+            STATUS="⏱️ coordinator timed out (exit 124)"
+          elif [[ -n "${FATAL_REASON:-}" ]]; then
+            STATUS="❌ fatal error: $FATAL_REASON"
           else
-            STATUS="⚠️ failed (coordinator exit ${{ steps.coordinator.outcome }})"
+            STATUS="⚠️ failed (coordinator exit ${COORDINATOR_STATUS:-})"
           fi
+
+          # Check for existing PRs
           PR_URL=""
           BRANCH="${{ steps.push-work.outputs.branch_name }}"
           if [[ -n "$BRANCH" ]]; then
             PR_URL=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
           fi
-          BODY="Run $STATUS: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          if [[ -n "$BRANCH" ]]; then
-            BODY="${BODY}"$'\nBranch: `'"${BRANCH}"'`'
-          fi
-          if [[ -n "$PR_URL" ]]; then
-            BODY="${BODY}"$'\nPR: '"${PR_URL}"
-          fi
           if [[ -n "${{ steps.push-work.outputs.pushed_repos }}" ]]; then
-            BODY="${BODY}"$'\n\nPushed repositories:\n'"${{ steps.push-work.outputs.pushed_repos }}"
+            PR_URL="${PR_URL:+$PR_URL }${{ steps.push-work.outputs.pushed_repos }}"
           fi
+          if [[ -n "$BRANCH" ]]; then
+            RUN_SUMMARY="branch \`$BRANCH\`"
+          else
+            RUN_SUMMARY="no branch"
+          fi
+
+          # The runner owns the single progress comment: --mode finish replaces this run's
+          # row and the Open PR line. Never append a free-form run report to the issue.
+          python3 scripts/update_progress_comment.py \
+            --issue "$ISSUE_NUMBER" \
+            --repo "$ISSUE_REPOSITORY" \
+            --model "$MODEL" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --run-summary "$RUN_SUMMARY" \
+            --result "$STATUS" \
+            --failure-reason "$FATAL_REASON" \
+            --pr-url "$PR_URL" \
+            --mode finish \
+            --github-output "$GITHUB_OUTPUT"
+
           new_comment_needed="false"
           if [[ -n "${COMMENT_ID:-}" ]]; then
             bot_comment_updated=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.updated_at // .created_at' 2>/dev/null || echo '')
@@ -541,16 +569,13 @@ jobs:
               fi
             fi
           fi
-          if [[ -n "${COMMENT_ID:-}" && "$new_comment_needed" == "false" ]]; then
-            existing_body=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.body' 2>/dev/null || echo '')
-            full_body="${existing_body}"$'\n\n'"${BODY}"
-            gh api -X PATCH "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" -f body="$full_body" || gh issue comment "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --body "$BODY"
-          else
-            if [[ "$new_comment_needed" == "true" ]]; then
-              last_human_body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq '[.comments[] | select(.author.login != "bacluc-agent")] | max_by(.createdAt) | .body // empty' 2>/dev/null || echo '')
-              if [[ -n "$last_human_body" && "$last_human_body" != "null" ]]; then
-                BODY="> ${last_human_body}"$'\n\n'"${BODY}"
-              fi
+          if [[ "$new_comment_needed" == "true" ]]; then
+            # A human answered after our last update: reply with the quoted comment plus one
+            # acknowledgement line. The run report belongs in the progress comment, never here.
+            last_human_body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq '[.comments[] | select(.author.login != "bacluc-agent")] | max_by(.createdAt) | .body // empty' 2>/dev/null || echo '')
+            reply_body="Thanks for the feedback — picking it up."
+            if [[ -n "$last_human_body" && "$last_human_body" != "null" ]]; then
+              reply_body="${reply_body}"$'\n\n'"$(printf '%s\n' "$last_human_body" | sed 's/^/> /')"
             fi
-            gh issue comment "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --body "$BODY"
+            gh issue comment "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --body "$reply_body"
           fi
