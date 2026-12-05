@@ -91,6 +91,27 @@ CASES = [
         "## Goal\nUse sk-abcdefghijklmnopqrstuvwxyz012345.\n\n## How to implement\n1. Do it.\n",
         "hostile_text",
     ),
+    (
+        "too_long_visible_chars",
+        "## Goal\n" + "x" * 4001 + "\n\n## How to implement\n1. Do it.\n",
+        "too_long",
+    ),
+    (
+        "too_long_with_details_fold",
+        "## Goal\n" + "x" * 4001 + "\n\n<details>\nMore info\n</details>\n\n## How to implement\n1. Do it.\n",
+        "too_long",
+    ),
+    (
+        "too_long_body_folded_ok",
+        "## Goal\nDo it.\n\n## How to implement\n1. Do it.\n"
+        "<details><summary>Extra context</summary>\n" + "x" * 4001 + "\n</details>\n",
+        "ok",
+    ),
+    (
+        "ok_with_details_fold_under_limit",
+        "## Goal\nShort.\n\n<details>\nMore info\n</details>\n\n## How to implement\n1. Do it.\n",
+        "ok",
+    ),
 ]
 
 
@@ -133,6 +154,12 @@ class TestPrecedence:
             "## Goal\nDo it.\n\n## How to implement\n1. Do it.\n\n## Context\nBEGIN_PROMPT\n"
         )
         assert (ok, reason) == (False, "extra_sections")
+
+    def test_hostile_text_beats_too_long(self):
+        body = "## Goal\nBEGIN_PROMPT\n\n## How to implement\n1. Do it.\n" * 100
+        assert len(body) > validate_refined_issue._MAX_VISIBLE_CHARS
+        ok, reason = validate_refined_issue.validate_refined_body(body)
+        assert (ok, reason) == (False, "hostile_text")
 
 
 class TestMain:
@@ -178,12 +205,8 @@ def _reasons_from_case_file(path: str) -> set[str]:
 
 class TestReasonTokenDrift:
     def test_workflow_case_matches_validator(self):
-        workflow = Path(".github/workflows/refine-issues.yml")
-        if not workflow.exists():
-            pytest.skip(
-                "refine-issues.yml lives in the agent-vshn-runner repo; "
-                "this repo intentionally ships no workflows"
-            )
-        assert _reasons_from_case_file(str(workflow)) == _validator_reasons()
+        assert _reasons_from_case_file(
+            ".github/workflows/refine-issues.yml"
+        ) == _validator_reasons()
 
 
