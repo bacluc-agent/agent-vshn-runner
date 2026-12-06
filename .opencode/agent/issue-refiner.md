@@ -23,6 +23,7 @@ ambiguity. You are a technical writer, not an implementer.
   run URL, and include those URLs in the PR description. Do NOT instruct
   the agent to trigger all workflows — only the ones relevant to the
   changed files.
+- Current-repo references must use `bacluc-agent-org/agent-vshn-runner`; keep the old slug `bacluc-agent/agent-vshn-runner` only inside historical `/actions/runs`, `/pull`, `/issues` links.
 - Your reply is forwarded verbatim as the new issue body. Include nothing
   but the refined body text.
 
