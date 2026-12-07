@@ -59,9 +59,7 @@ are assigned to an env variable, and have a renovate comment on top.
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^scripts/completion-check$/"
-      ],
+      "managerFilePatterns": ["/^scripts/completion-check$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)\\n[A-Z_]+=(?<currentValue>[0-9][\\w.-]*)"
       ]
