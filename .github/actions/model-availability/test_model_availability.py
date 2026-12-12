@@ -608,6 +608,167 @@ class TestDiscoverModelsLogging:
         assert log.read_text() == "opencode/a-free\nopencode/big-pickle\n"
 
 
+class TestDiscoveryTimeout:
+    def test_discovery_timeout_is_bounded(self):
+        assert model_availability.DISCOVERY_TIMEOUT_SECONDS == 120
+
+    def test_timeout_returns_empty_and_sets_flag_without_other_discovery(self, monkeypatch, capsys):
+        calls = []
+
+        def fake_run(args, *a, **kw):
+            calls.append((args, kw.get("timeout")))
+            raise model_availability.subprocess.TimeoutExpired(
+                args, model_availability.DISCOVERY_TIMEOUT_SECONDS
+            )
+
+        def unexpected_urlopen(*args, **kwargs):
+            raise AssertionError("urlopen must not run after a discovery timeout")
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability.urllib.request, "urlopen", unexpected_urlopen)
+        monkeypatch.setattr(
+            model_availability,
+            "load_provider_base_urls",
+            lambda: pytest.fail("provider discovery must not run after a timeout"),
+        )
+
+        assert model_availability.discover_models() == ([], {})
+        assert model_availability.DISCOVERY_TIMED_OUT is True
+        assert calls == [(["opencode", "models"], model_availability.DISCOVERY_TIMEOUT_SECONDS)]
+        assert (
+            "warning: opencode models timed out after 120s; model discovery unavailable"
+            in capsys.readouterr().err.splitlines()
+        )
+
+    def test_empty_output_success_returns_empty_without_timeout_flag(self, monkeypatch, capsys):
+        def fake_run(args, *a, **kw):
+            if args == ["opencode", "models"]:
+                return types.SimpleNamespace(stdout="", stderr="")
+            raise AssertionError(f"unexpected args: {args}")
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "load_provider_base_urls", lambda: {})
+
+        assert model_availability.discover_models() == ([], {})
+        assert model_availability.DISCOVERY_TIMED_OUT is False
+        assert "timed out" not in capsys.readouterr().err
+
+    def test_success_after_prior_timeout_resets_flag(self, monkeypatch):
+        model_availability.DISCOVERY_TIMED_OUT = True
+
+        def fake_run(args, *a, **kw):
+            if args == ["opencode", "models"]:
+                return types.SimpleNamespace(stdout="opencode/a-free\n", stderr="")
+            raise AssertionError(f"unexpected args: {args}")
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "load_provider_base_urls", lambda: {})
+
+        models, _ = model_availability.discover_models()
+
+        assert models == ["opencode/a-free"]
+        assert model_availability.DISCOVERY_TIMED_OUT is False
+
+    def test_non_timeout_subprocess_error_propagates_with_flag_clear(self, monkeypatch):
+        def fake_run(args, *a, **kw):
+            raise model_availability.subprocess.CalledProcessError(1, args)
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+
+        with pytest.raises(model_availability.subprocess.CalledProcessError):
+            model_availability.discover_models()
+        assert model_availability.DISCOVERY_TIMED_OUT is False
+
+
+class TestMainDiscoveryTimeout:
+    CACHE = {
+        "opencode/a-free": {"ok": True, "checked": "2026-11-10T00:00:00Z"},
+        "opencode/b-failed": {"ok": False, "checked": "2026-11-10T00:00:00Z"},
+        "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
+        "malformed": "not-a-dict",
+    }
+
+    @staticmethod
+    def _timed_out_discovery(monkeypatch):
+        monkeypatch.setattr(model_availability, "DISCOVERY_TIMED_OUT", True)
+        monkeypatch.setattr(model_availability, "discover_models", lambda: ([], {}))
+
+    @staticmethod
+    def _fail_if_called(name):
+        def fail(*args, **kwargs):
+            raise AssertionError(f"{name} must not be called when discovery times out")
+
+        return fail
+
+    def test_uses_unchanged_cache_for_available_outputs(self, monkeypatch, capsys):
+        read_cache_calls = []
+        outputs = []
+
+        def fake_read_cache(cache_issue):
+            read_cache_calls.append(cache_issue)
+            return dict(self.CACHE)
+
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "49")
+        monkeypatch.setattr(model_availability, "read_cache", fake_read_cache)
+        self._timed_out_discovery(monkeypatch)
+        for name in (
+            "build_candidates",
+            "probe_candidates",
+            "merge_results",
+            "write_cache",
+        ):
+            monkeypatch.setattr(model_availability, name, self._fail_if_called(name))
+        monkeypatch.setattr(
+            model_availability,
+            "write_outputs",
+            lambda *args: outputs.append(args),
+        )
+
+        assert model_availability.main() == 0
+        assert read_cache_calls == ["49"]
+        expected_available = ["opencode/a-free", "opencode/c-stale"]
+        assert outputs == [(self.CACHE, expected_available, "49")]
+        out = capsys.readouterr().out
+        assert "Available models:" in out
+        assert "opencode/a-free" in out
+        assert "opencode/c-stale" in out
+        assert "opencode/b-failed" not in out
+
+    def test_reports_none_with_empty_cache(self, monkeypatch, capsys):
+        outputs = []
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "49")
+        monkeypatch.setattr(model_availability, "read_cache", lambda issue: {})
+        self._timed_out_discovery(monkeypatch)
+        monkeypatch.setattr(
+            model_availability,
+            "write_outputs",
+            lambda *args: outputs.append(args),
+        )
+
+        assert model_availability.main() == 0
+        assert outputs == [({}, [], "49")]
+        out = capsys.readouterr().out
+        assert "Available models:" in out
+        assert "(none)" in out
+
+    def test_writes_cached_models_to_github_output(self, monkeypatch, tmp_path):
+        github_output = tmp_path / "github-output"
+        monkeypatch.setenv("GITHUB_OUTPUT", str(github_output))
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "49")
+        monkeypatch.setattr(model_availability, "read_cache", lambda issue: dict(self.CACHE))
+        self._timed_out_discovery(monkeypatch)
+
+        assert model_availability.main() == 0
+
+        output = github_output.read_text()
+        assert "cache-issue=49" in output
+        assert "cache-json<<CACHE_EOF" in output
+        available_block = output.split("available-models<<MODELS_EOF\n", 1)[1].split(
+            "\nMODELS_EOF", 1
+        )[0]
+        assert available_block == "opencode/a-free\nopencode/c-stale"
+
+
 class TestMainReReadsCache:
     def test_reread_preserves_concurrent_updates(self, monkeypatch):
         monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "3")

@@ -5,8 +5,11 @@ description: >-
   issue in the issue repository. The cache issue number is taken from the
   MODEL_AVAILABILITY_CACHE_ISSUE env var, or auto-detected by searching for
   an issue titled "model-discovery cache". Available models cache for 24
-  hours, failed models for 2 hours. Relies on the job-level VSHN_US_AI_API_KEY
-  and ISSUE_REPOSITORY env vars set by the caller.
+  hours, failed models for 2 hours. Model discovery has an internal
+  120-second timeout: when it expires the action exits 0 with the previously
+  cached available models (possibly none), while other discovery errors fail
+  the step. Relies on the job-level VSHN_US_AI_API_KEY and ISSUE_REPOSITORY
+  env vars set by the caller.
 outputs:
   cache-json:
     description: Merged cache JSON (current cache plus fresh probe results)
