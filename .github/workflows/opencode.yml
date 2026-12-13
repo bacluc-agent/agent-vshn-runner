@@ -141,10 +141,16 @@ jobs:
           # auto-selected. An explicit model / model_choice input is still honoured unchanged.
           # ponytail: token cost is not derivable from a model id; add a model here when it is
           # observed to burn; upgrade path is per-model cost metadata from the provider API.
-          # Exclude known-weak free models (ling-3.0-flash-fin-free, mimo-v2.5-free, nemotron-*):
-          # they pass the trivial OK probe but fail as coordinator in 10+ runs. The same filter
-          # caps the last-resort pick below, so a weak model can never win there either.
-          weak_free_re='/(ling-3\.0-flash-fin|mimo-v2\.5)-free$|/nemotron-'
+          # Exclude known-weak models per scripts/model-deny-list.txt (shared with
+          # hourly-issue.yml and refine-issues.yml); they pass the trivial OK probe
+          # but fail as coordinator/selector. The same file caps the last-resort
+          # pick below, so a weak model can never win there either.
+          deny_file='scripts/model-deny-list.txt'
+          weak_free_re="$(awk '!/^[[:space:]]*(#|$)/' "$deny_file" 2>/dev/null | paste -sd'|' - || true)"
+          if [[ -z "$weak_free_re" ]]; then
+            printf '%s\n' 'Model deny-list is missing or empty; refusing automatic model selection.' >&2
+            exit 1
+          fi
           mapfile -t free_models < <(grep -E '^opencode/[^[:space:]]+-free$' "$available_models_file" | grep -Ev "$weak_free_re" | awk '!seen[$0]++')
           cheap_models=(
             'opencode/big-pickle'

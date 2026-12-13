@@ -80,10 +80,14 @@ jobs:
           printf '%s\n' "$AVAILABLE_MODELS" > "$available_models_file"
 
           selection_model=''
-          # Exclude known-weak free models (ling-3.0-flash-fin-free, mimo-v2.5-free, nemotron-*)
-          # per model-discovery.md (provision-machines devel branch); they pass the trivial OK
-          # probe but fail as coordinator/selector in 10+ runs (e.g. 34029380869, 34042660858).
-          mapfile -t free_models < <(grep -Eo 'opencode/[^[:space:]]+-free' "$available_models_file" | grep -Ev '/(ling-3\.0-flash-fin|mimo-v2\.5)-free$|/nemotron-' | awk '!seen[$0]++')
+          # Exclude known-weak models per scripts/model-deny-list.txt (shared with
+          # hourly-issue.yml and opencode.yml); they pass the trivial OK probe but
+          # fail as coordinator/selector. The deny-list also caps the last resort.
+          if [[ ! -s scripts/model-deny-list.txt ]]; then
+            printf '%s\n' 'Model deny-list is missing or empty; not dispatching.' >&2
+            exit 1
+          fi
+          mapfile -t free_models < <(grep -Eo 'opencode/[^[:space:]]+-free' "$available_models_file" | grep -Ev -f scripts/model-deny-list.txt | awk '!seen[$0]++')
           for candidate in \
             'vshn-llm-router/opencode/qwen3.8-max' \
             'vshn-llm-router/opencode/qwen3.8-flash' \
@@ -106,7 +110,7 @@ jobs:
             break
           done
           if [[ -z "$selection_model" ]]; then
-            selection_model=$(head -n1 "$available_models_file")
+            selection_model="$(grep -Ev -f scripts/model-deny-list.txt "$available_models_file" | head -n1 || true)"
             if [[ -z "$selection_model" ]]; then
               printf '%s\n' 'No refinement model is available; not dispatching.' >&2
               exit 1

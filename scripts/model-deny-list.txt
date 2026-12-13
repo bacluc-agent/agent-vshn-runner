@@ -1,0 +1,26 @@
+# Shared deny-list of known-weak models for the agent-vshn-runner workflows
+# hourly-issue.yml, opencode.yml and refine-issues.yml. One extended regex per
+# line, matched against full model IDs like opencode/nemotron-3-ultra-free.
+# Lines starting with # are comments: grep -f reads every line as a live
+# pattern, so comments must stay pipe-free and must not look like model IDs.
+# No blank lines: a blank pattern matches every model and denies everything.
+# A weak model passes the trivial OK probe but fails as coordinator/selector;
+# the model-discovery cache issue marks it ok:false so the next run probes
+# another model: https://github.com/bacluc-agent/agent-vshn-todo/issues/1
+# Ported from https://github.com/bacluc-agent-org/agent-runner/blob/main/scripts/model-deny-list.txt
+/nemotron-
+# ling-3.0-flash-fin-free fails as selector/coordinator despite passing the probe.
+/ling-3\.0-flash-fin
+# mimo-v2.5-free is marked ok:false in the cache issue.
+/mimo-v2\.5
+# mimo-v2.6-flash is marked ok:false; this also drops the paid flash variant.
+/mimo-v2\.6-flash
+# muse-spark-1.3-contributor-free is marked ok:false in the cache issue.
+/muse-spark-
+# space-bunny-free is marked ok:false in the cache issue.
+/space-bunny
+# longcat-2.5-preview-free passes the probe but times out as coordinator.
+/longcat-2\.5-preview
+# inkling-2-small-free and iceman-free are weak coordinator models from setup A.
+/inkling-2-small-free
+/iceman-free
