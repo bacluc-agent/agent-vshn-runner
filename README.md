@@ -203,11 +203,13 @@ Repository variables:
 - `ISSUE_REPOSITORY`: repository that holds the issues (defaults to this repository)
 - `MODEL_AVAILABILITY_CACHE_ISSUE`: issue number of the model-discovery cache (auto-detected by title when unset)
 - `VSHN_US_AI_BASE_URL`: base URL of the vshn-us-ai provider (required to use VSHN_US_AI models)
+- `FORK_INVITE_USER`: GitHub user invited with `push` on every new fork (exposed to the `github-fork-invite` skill as `GITHUB_FORK_INVITE_USER`; also swept daily onto every repository owned by the token user; empty disables)
 
 Repository secrets:
 
 - `BACLUC_AGENT_GITHUB_TOKEN`: PAT with access to the issue repository
 - `VSHN_US_AI_API_KEY`: API key for the vshn-us-ai provider
 - `BRAVE_API_KEY`: API key for the Brave Search MCP server (optional)
+- `FORK_INVITE_USER`: optional fallback for the variable (the variable wins when both are set)
 
 The OpenCode CLI version is pinned in `.github/actions/setup-opencode/action.yml` and updated by Renovate.
