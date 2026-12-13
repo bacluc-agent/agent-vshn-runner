@@ -73,6 +73,7 @@ jobs:
       BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
       ISSUE_REPOSITORY: ${{ vars.ISSUE_REPOSITORY || github.repository }}
       MODEL_AVAILABILITY_CACHE_ISSUE: ${{ vars.MODEL_AVAILABILITY_CACHE_ISSUE }}
+      GITHUB_FORK_INVITE_USER: ${{ vars.FORK_INVITE_USER || secrets.FORK_INVITE_USER }}
 
     steps:
       - name: Print inputs
@@ -82,6 +83,7 @@ jobs:
           if [[ -z "$requested" && "${MODEL_CHOICE:-auto}" != auto ]]; then requested="$MODEL_CHOICE"; fi
           printf "requested_model: %s\n" "$requested"
           printf "timeout_minutes: %s\n" "$TIMEOUT_MINUTES"
+          printf 'fork_invite: %s\n' "$([ -n "${GITHUB_FORK_INVITE_USER:-}" ] && echo configured || echo unset)"
         env:
           PROMPT: ${{ inputs.prompt }}
           MODEL_TEXT: ${{ inputs.model }}
