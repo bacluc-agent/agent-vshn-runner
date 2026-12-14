@@ -8,6 +8,10 @@ description: >-
 runs:
   using: composite
   steps:
+    - name: Install GitHub CLI wrapper
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/install-gh-cli-wrapper.sh"
+
     - name: Install OpenCode
       shell: bash
       run: npm install --global opencode-ai@1.18.30
