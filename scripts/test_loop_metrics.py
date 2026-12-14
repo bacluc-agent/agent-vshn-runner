@@ -69,6 +69,57 @@ class TestLoadArtifact:
 
 
 class TestMain:
+    def _run_with_artifact(self, tmp_path, monkeypatch, artifact_mode, env_mode):
+        monkeypatch.chdir(tmp_path)
+        with open("loop-metrics.json", "w") as f:
+            json.dump(
+                {
+                    "steps": 12,
+                    "tokenCostPerStep": 0.042,
+                    "convergenceRate": 6,
+                    "failureMode": artifact_mode,
+                    "terminatedAt": "2026-09-20T12:00:00+00:00",
+                },
+                f,
+            )
+        summary_path = tmp_path / "summary.md"
+        summary_path.unlink(missing_ok=True)
+        output_path = tmp_path / "output.txt"
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        if env_mode is None:
+            monkeypatch.delenv("LOOP_FAILURE_MODE", raising=False)
+        else:
+            monkeypatch.setenv("LOOP_FAILURE_MODE", env_mode)
+        assert loop_metrics.main() == 0
+        with open("loop-metrics.json") as f:
+            artifact = json.load(f)
+        return summary_path.read_text(), artifact
+
+    def test_env_timeout_overrides_artifact_success(self, tmp_path, monkeypatch):
+        summary, artifact = self._run_with_artifact(tmp_path, monkeypatch, "success", "timeout")
+        assert artifact["failure_mode"] == "timeout"
+        assert "| Mode source | env |" in summary
+        assert "| Disagreement | env=timeout artifact=success |" in summary
+
+    def test_env_error_overrides_artifact_success(self, tmp_path, monkeypatch):
+        summary, artifact = self._run_with_artifact(tmp_path, monkeypatch, "success", "error")
+        assert artifact["failure_mode"] == "error"
+        assert "| Mode source | env |" in summary
+
+    def test_env_unknown_or_empty_keeps_artifact(self, tmp_path, monkeypatch):
+        for env_mode in ("unknown", ""):
+            summary, artifact = self._run_with_artifact(tmp_path, monkeypatch, "max-steps", env_mode)
+            assert artifact["failure_mode"] == "max-steps"
+            assert "| Mode source | artifact |" in summary
+            assert "Disagreement" not in summary
+
+    def test_env_success_keeps_artifact_but_shows_disagreement(self, tmp_path, monkeypatch):
+        summary, artifact = self._run_with_artifact(tmp_path, monkeypatch, "max-steps", "success")
+        assert artifact["failure_mode"] == "max-steps"
+        assert "| Mode source | artifact |" in summary
+        assert "| Disagreement | env=success artifact=max-steps |" in summary
+
     def test_reads_artifact_and_emits_snake_case_metrics(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         with open("loop-metrics.json", "w") as f:
