@@ -94,6 +94,11 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
 
+      - name: Configure repository git identity
+        run: |
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
       - name: Set up OpenCode
         uses: ./.github/actions/setup-opencode
 
