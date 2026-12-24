@@ -27,5 +27,6 @@ runs:
       shell: bash
       run: |
         set -Eeuo pipefail
+        umask 077
         printf '::add-mask::%s\n' "${VSHN_US_AI_API_KEY:-}"
         python3 "${{ github.action_path }}/model_availability.py"
