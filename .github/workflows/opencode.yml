@@ -97,6 +97,9 @@ jobs:
       - name: Set up OpenCode
         uses: ./.github/actions/setup-opencode
 
+      - name: Wait for OpenCode readiness
+        run: scripts/wait_for_opencode.sh
+
       - name: Check model availability
         id: model-availability
         uses: ./.github/actions/model-availability
