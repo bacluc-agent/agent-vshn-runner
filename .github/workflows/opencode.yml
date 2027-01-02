@@ -7,6 +7,11 @@ on:
         description: Task for OpenCode
         required: true
         type: string
+      issue_number:
+        description: Issue number the run works on (empty = derive from the prompt)
+        required: false
+        type: string
+        default: ""
       model:
         description: Optional OpenCode model (for example, vshn-llm-router/opencode/glm-5.3-flash)
         required: false
@@ -41,6 +46,11 @@ on:
         description: Task for OpenCode
         required: true
         type: string
+      issue_number:
+        description: Issue number the run works on (empty = derive from the prompt)
+        required: false
+        type: string
+        default: ""
       model:
         description: Optional OpenCode model (for example, vshn-llm-router/opencode/glm-5.3-flash)
         required: false
@@ -312,7 +322,10 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          issue_num=$(printf '%s' "$PROMPT" | grep -oE 'issues/[0-9]+' | grep -oE '[0-9]+' | head -n1)
+          issue_num="$INPUT_ISSUE_NUMBER"
+          if [[ -z "$issue_num" ]]; then
+            issue_num=$(printf '%s' "$PROMPT" | grep -oE 'issues/[0-9]+' | grep -oE '[0-9]+' | head -n1 || true)
+          fi
           if [[ -n "$issue_num" ]]; then
             if gh issue view "$issue_num" -R "$ISSUE_REPOSITORY" >/dev/null 2>&1; then
               echo "issue_number=${issue_num}" >> "$GITHUB_OUTPUT"
@@ -324,6 +337,7 @@ jobs:
             printf 'No target issue found in prompt; skipping progress-tracking steps.\n'
           fi
         env:
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
           PROMPT: ${{ inputs.prompt }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
 
